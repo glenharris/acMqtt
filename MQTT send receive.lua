@@ -1438,6 +1438,20 @@ end
 
 
 --[[
+Get object name from the object name or CBus tag
+--]]
+local function getObjectName(v, initial)
+  if v.name then
+    return v.name
+  elseif initial and v.app == 228 then
+    return nil -- Initial discovery does not look up a group tag for measurement channels
+  else
+    return GetCBusGroupTag(v.net, v.app, v.group)
+  end
+end
+
+
+--[[
 Queue up initial discovery and current state CBus objects, plus Airtopia if used
 --]]
 local function publishCurrent()
@@ -1448,13 +1462,7 @@ local function publishCurrent()
   local i, k, v, alias, name
   for alias, v in pairs(grps) do
     n = n + 1
-    if v.name then name = v.name else
-      if v.app ~= 228 then
-        name = GetCBusGroupTag(v.net, v.app, v.group)
-      else
-        name = nil
-      end
-    end
+    name = getObjectName(v, true)
     unpublished[n] = {net=v.net, app=v.app, group=v.group, channel=v.channel, tags=v.tags, name=name}
     if not mqttDevices[alias] then mqttDevices[alias] = {}; mqttDevices[alias].tags = v.tags; mqttDevices[alias].keywords = removeIrrelevant(v.keywords) end
   end
@@ -1670,7 +1678,7 @@ local function cudEnv()
     if _L.dev ~= '' then
       if _L.func == '' then
         local n
-        if v.name then n = v.name else n = GetCBusGroupTag(v.net, v.app, v.group) end
+        n = getObjectName(v)
         _L.func = n:lower():gsub("%s+", "_")
       end
       if not env[alias] then env[alias] = {}; addition = true count = count + 1 end
@@ -1751,7 +1759,7 @@ local function cudCBusTopics()
       end
     end
     if change then
-      if v.name then name = v.name else name = GetCBusGroupTag(v.net, v.app, v.group) end
+      name = getObjectName(v)
       n = n + 1
       unpublished[n] = {net=v.net, app=v.app, group=v.group, channel=v.channel, tags=v.tags, name=name}
       queued[#queued + 1] = alias
