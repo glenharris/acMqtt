@@ -9,6 +9,7 @@ local checkChanges = 30            -- Interval in seconds to check for changes t
 local entityIdAsIndentifier = true -- If true then entity IDs will be created using the object identifier (e.g. light.bathroom_1_fan), and if false using C-Bus numbering (e.g. light.cbus_mqtt_254_56_10)
 local forceChangeId = true         -- CAUTION!!! If true, then if the entity ID changes (because entityIdAsIndentifier) then the entities will be removed and re-added, forcing the entity ID to change - this WILL break dashboards/automations/etc.
 local removeSaFromStartOfPn = false -- If true then the suggested area will be removed from the beginning of the preferred name (if the pn includes it) - add the keyword 'exactpn' to create an exception when true
+local preferObjectTagAsName = true  -- If true, object names come from the C-Bus tag map (the name shown in the web UI); objects.name is used only when that tag is missing. If false, objects.name wins when it is set (original behaviour). Measurement channels (application 228) always use their channel tag.
 local useLastLevel = false         -- Whether to store and use lastLevel (these days Home Assistant recalls previous 'on' levels for most things, but not some things, so lastLevel is always used for certain objects, like fan)
 local airtopiaSupport = false      -- Monitor keyword 'AT' for Airtopia devices - set to true if support is desired
 local panasonicSupport = false     -- Monitor keyword 'AC' for Panasonic devices - set to true if support is desired
@@ -25,7 +26,7 @@ Resident, zero sleep interval, name: 'MQTT send receive'
 Manage CBus, Panasonic and Airtopia AC and environment events for MQTT, and publish discovery topics. Used with Home Assistant.
 
 Documentation available at https://github.com/autoSteve/acMqtt
-Downloaded version: 1.1.0
+Downloaded version: 1.2.0
 --]]
 
 --[[
@@ -1410,7 +1411,8 @@ end
 
 
 --[[
-Get applicable groups and keywords
+Get applicable groups and keywords.
+grps[].name is the raw objects.name. Callers pass it to getObjectName.
 --]]
 local function getGroups(kw)
   local t
@@ -1420,10 +1422,6 @@ local function getGroups(kw)
     local alias = knxlib.decodega(t.address)
     local parts = load("return {"..alias:gsub('/',',').."}")()
     grps[alias] = { tags = {}, name = t.name, keywords = t.tagcache:gsub(', ',','), net = parts[1], app = parts[2], group = parts[3], channel = parts[4], }
-    if parts[2] == 228 then -- Get the measurement app channel name from the CBus tag map
-      local resp = db:getall('SELECT tag FROM cbus_tag_map WHERE tagtype="S" AND net='..parts[1]..' AND app='..parts[2]..' AND grp='..parts[3]..' AND tagid='..parts[4])
-      if resp ~= nil and resp[1] ~= nil and resp[1]['tag'] ~= nil then grps[alias].name = resp[1]['tag'] else grps[alias].name = alias end
-    end
     local tags = {}
     local tg
     for _, tg in ipairs(grps[alias].keywords:split(',')) do
@@ -1438,6 +1436,50 @@ end
 
 
 --[[
+Choose the name published for a C-Bus object.
+objects.name and the tag map are stored separately. objects.name is whatever was
+copied onto the row when it was created. Renaming in the web UI or in Toolkit
+updates the tag map, which is the name the Objects page shows, and leaves
+objects.name unchanged. preferObjectTagAsName selects which of those wins.
+Measurement application 228 is the exception in both modes: the channel label
+lives in cbus_tag_map (tagtype "S"), and objects.name is not that label. When
+the channel tag is missing, the address is used.
+--]]
+local function getObjectName(v)
+  local net, app, group, channel, storedName = v.net, v.app, v.group, v.channel, v.name
+  net = tonumber(net)
+  app = tonumber(app)
+  group = tonumber(group)
+  if channel ~= nil then channel = tonumber(channel) end
+  local function groupTag()
+    if net == nil or app == nil or group == nil then return nil end
+    return GetCBusGroupTag(net, app, group)
+  end
+  local function measurementChannelTag()
+    if net == nil or app == nil or group == nil or channel == nil then return nil end
+    local resp = db:getall('SELECT tag FROM cbus_tag_map WHERE tagtype="S" AND net='..net..' AND app='..app..' AND grp='..group..' AND tagid='..channel)
+    if resp ~= nil and resp[1] ~= nil and resp[1]['tag'] ~= nil then return resp[1]['tag'] end
+    return nil
+  end
+  if app == 228 then
+    local tag = measurementChannelTag()
+    if tag ~= nil then return tag end
+    if channel ~= nil then return net..'/'..app..'/'..group..'/'..channel end
+    if storedName then return storedName end
+    return nil
+  end
+  if preferObjectTagAsName then
+    local tag = groupTag()
+    if tag ~= nil and tag ~= '' then return tag end
+    if storedName ~= nil and storedName ~= '' then return storedName end
+    return tag
+  end
+  if storedName then return storedName end
+  return groupTag()
+end
+
+
+--[[
 Queue up initial discovery and current state CBus objects, plus Airtopia if used
 --]]
 local function publishCurrent()
@@ -1448,13 +1490,7 @@ local function publishCurrent()
   local i, k, v, alias, name
   for alias, v in pairs(grps) do
     n = n + 1
-    if v.name then name = v.name else
-      if v.app ~= 228 then
-        name = GetCBusGroupTag(v.net, v.app, v.group)
-      else
-        name = nil
-      end
-    end
+    name = getObjectName(v)
     unpublished[n] = {net=v.net, app=v.app, group=v.group, channel=v.channel, tags=v.tags, name=name}
     if not mqttDevices[alias] then mqttDevices[alias] = {}; mqttDevices[alias].tags = v.tags; mqttDevices[alias].keywords = removeIrrelevant(v.keywords) end
   end
@@ -1670,7 +1706,7 @@ local function cudEnv()
     if _L.dev ~= '' then
       if _L.func == '' then
         local n
-        if v.name then n = v.name else n = GetCBusGroupTag(v.net, v.app, v.group) end
+        n = getObjectName(v)
         _L.func = n:lower():gsub("%s+", "_")
       end
       if not env[alias] then env[alias] = {}; addition = true count = count + 1 end
@@ -1751,7 +1787,7 @@ local function cudCBusTopics()
       end
     end
     if change then
-      if v.name then name = v.name else name = GetCBusGroupTag(v.net, v.app, v.group) end
+      name = getObjectName(v)
       n = n + 1
       unpublished[n] = {net=v.net, app=v.app, group=v.group, channel=v.channel, tags=v.tags, name=name}
       queued[#queued + 1] = alias

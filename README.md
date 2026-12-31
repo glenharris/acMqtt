@@ -313,13 +313,19 @@ local imgDefault = { -- Defaults for images - Simple image name, or a table of '
 
 #### Variables at the top of the script
 
-Aside from the obvious local broker, change checking, and Airtopia, Panasonic and ESPhome support variables at the stop of the script, there are three script behaviour modifying variables. These can be important to select individual preferences.
+Aside from the obvious local broker, change checking, and Airtopia, Panasonic and ESPhome support variables at the stop of the script, there are four script behaviour modifying variables. These can be important to select individual preferences.
 
 The first is `entityIdAsIdentifier`. This is important to choose how the entity ID is presented to Home Assistant. If it is set to `true`, then entity IDs will be created using the object identifier (e.g. `light.bathroom_1_fan`), and if false by using C-Bus numbering (e.g. `light.cbus_mqtt_254_56_10`). Choosing `true` may make writing automations, and selecting dashboard items much easier and readable. I recommend it. Entity IDs must be unique, so if `entityIdAsIdentifier=true` then make sure all `sa=`/`pn=` selections are unique. The script currently does not check this, so if there are duplicates they will be revealed in the Home Assistant error log.
 
 The second is `forceChangeId`. If `entityIdAsIdentifier` is changed, then entity IDs, by default will not change when a discovery entity ID change occurs. This is by design in Home Assistant. If this variable is set to `true`, then the entities will be recreated on script start where there is an entity ID change, so **will** use the new ID. **Excercise great caution**, as this will almost certainly break dashboards and existing automations that reference the old entity IDs. The change may well be worth it, though, and I also recommend it. Things should have been like this since the birth of acMqtt. If you do change `entityIdAsIdentifier` with `forceChangeId` set and change your mind, then setting `entityIdAsIdentifier` back again and restarting will restore dashboard/automation goodness.
 
 The third is `removeSaFromStartOfPn`. By default this is `true`, and I prefer this, but some do not. The script will remove the 'suggested area' from the start of any 'preferred name' entries if present (or from the default C-Bus object name). For example, with a `sa=Bedroom 1`, the `pn=Bedroom 1 Light` would become simply 'Light' in Home Assistant. When this variable is set to `false`, the exact perferred name would be used instead, being 'Bedroom 1 Light'. Including the keyword `exactpn` with `removeSaFromStartOfPn=true` will create an exception for an individual object, allowing the best of both worlds.
+
+The fourth is `preferObjectTagAsName`. By default this is `true`, so the name comes from the C-Bus tag map (the name shown in the controller's web UI). If that tag is missing or empty, the controller's object name is used when it is set; otherwise the tag is kept. Set it to `false` to restore the original behaviour: the object name is used whenever it is set, and the C-Bus tag is used otherwise. A `pn=` keyword overrides both. In both modes, measurement channels use their channel-specific tag, or their address if that tag is missing.
+
+This changes the default behaviour for existing users. After restarting the script, if an object has no `pn=` and its CBus tag differs from its object name, Home Assistant will show the CBus tag. With `entityIdAsIndentifier` and `forceChangeId` both set to `true` (the defaults), renamed objects are removed and recreated with new Home Assistant entity IDs, which can break dashboards and automations. Their CBus-based unique IDs stay the same. Environment sensors without `func=` can also stop matching their MQTT topics if the board still publishes under the old name.
+
+To keep the previous names and restore the original behaviour exactly, set `preferObjectTagAsName = false`. To choose the name of an individual object, set `pn=`. For environment sensors, set an explicit `func=` to keep the previous MQTT topic; these sensors do not use `pn=`.
 
 ### Philips Hue (HUE send receive)
 
